@@ -78,6 +78,22 @@ err = webhook.Verify(body, sig, secret) // signature only
 
 Events: `ticket_created`, `ticket_closed`, `ticket_assigned`, `ticket_escalated`, `ticket_message`, `csat_received`, `agent_status_changed`, `test`. Pass a negative tolerance to `ConstructEvent` to skip the timestamp check.
 
+## Account token (full account access)
+
+An account token (`cpat_...`, created in the dashboard or via `Account.Tokens().Create`) acts as you on every dashboard route (`/api/v1/auth/*`, `/api/v1/guilds/{guildId}/*`) across all servers you manage. It is used only by `Client.Account`; the REST services keep using the `conc_` key. Set it with `WithAccountToken` or `CONCIERGE_ACCOUNT_TOKEN` (no guild ID needed).
+
+```go
+c := concierge.NewClient(concierge.WithAccountToken("cpat_..."))
+me, _ := c.Account.Me(ctx)
+guilds, _ := c.Account.Guilds(ctx) // 502 if your Discord session expired
+tok, _ := c.Account.Tokens().Create(ctx, "ci") // tok.Token is shown once
+_ = c.Account.Tokens().Revoke(ctx, tok.ID)
+
+// Any dashboard route, path relative to /api/v1 (see openapi.json):
+var panels []map[string]any
+err := c.Account.Request(ctx, "GET", "/guilds/123/panels", nil, nil, &panels)
+```
+
 ## Errors
 
 Non-2xx responses return `*concierge.Error` (`StatusCode`, `Message`, `Code`, `RetryAfter`). Match with sentinels:

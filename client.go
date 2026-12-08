@@ -18,16 +18,16 @@ import (
 )
 
 // Version is the SDK version.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // DefaultBaseURL is the production API host.
 const DefaultBaseURL = "https://api.conciergetickets.net"
 
 // Client talks to the Concierge REST and Tools APIs. Create one with NewClient.
 type Client struct {
-	apiKey, mcpKey, guildID, baseURL string
-	maxRetries                       int
-	httpClient                       *http.Client
+	apiKey, mcpKey, guildID, baseURL, accountToken string
+	maxRetries                                     int
+	httpClient                                     *http.Client
 
 	Tickets     *TicketsService
 	Agents      *AgentsService
@@ -38,6 +38,7 @@ type Client struct {
 	Analytics   *AnalyticsService
 	CSAT        *CSATService
 	Tools       *ToolsService
+	Account     *AccountService
 }
 
 // Option configures a Client.
@@ -48,6 +49,10 @@ func WithAPIKey(k string) Option { return func(c *Client) { c.apiKey = k } }
 
 // WithMCPKey sets the Tools API key. Defaults to $CONCIERGE_MCP_KEY.
 func WithMCPKey(k string) Option { return func(c *Client) { c.mcpKey = k } }
+
+// WithAccountToken sets the account token (cpat_...) used only for dashboard
+// routes (Client.Account). Defaults to $CONCIERGE_ACCOUNT_TOKEN.
+func WithAccountToken(t string) Option { return func(c *Client) { c.accountToken = t } }
 
 // WithGuildID sets the Discord server ID. Defaults to $CONCIERGE_GUILD_ID.
 func WithGuildID(id string) Option { return func(c *Client) { c.guildID = id } }
@@ -67,12 +72,13 @@ func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.httpClie
 // NewClient builds a Client. Unset values fall back to CONCIERGE_* environment variables.
 func NewClient(opts ...Option) *Client {
 	c := &Client{
-		apiKey:     os.Getenv("CONCIERGE_API_KEY"),
-		mcpKey:     os.Getenv("CONCIERGE_MCP_KEY"),
-		guildID:    os.Getenv("CONCIERGE_GUILD_ID"),
-		baseURL:    strings.TrimRight(os.Getenv("CONCIERGE_BASE_URL"), "/"),
-		maxRetries: 2,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		apiKey:       os.Getenv("CONCIERGE_API_KEY"),
+		mcpKey:       os.Getenv("CONCIERGE_MCP_KEY"),
+		accountToken: os.Getenv("CONCIERGE_ACCOUNT_TOKEN"),
+		guildID:      os.Getenv("CONCIERGE_GUILD_ID"),
+		baseURL:      strings.TrimRight(os.Getenv("CONCIERGE_BASE_URL"), "/"),
+		maxRetries:   2,
+		httpClient:   &http.Client{Timeout: 30 * time.Second},
 	}
 	if c.baseURL == "" {
 		c.baseURL = DefaultBaseURL
@@ -89,6 +95,7 @@ func NewClient(opts ...Option) *Client {
 	c.Analytics = &AnalyticsService{c}
 	c.CSAT = &CSATService{c}
 	c.Tools = &ToolsService{c: c}
+	c.Account = &AccountService{c}
 	return c
 }
 
@@ -207,7 +214,11 @@ func (c *Client) rest(ctx context.Context, method, path string, q url.Values, in
 	if c.guildID == "" {
 		return errors.New("concierge: guild ID missing (WithGuildID or CONCIERGE_GUILD_ID)")
 	}
-	p := "/api/v1/ext/" + url.PathEscape(c.guildID) + path
+	return c.do(ctx, method, "/api/v1/ext/"+url.PathEscape(c.guildID)+path, c.apiKey, q, in, out)
+}
+
+// do sends JSON in (if non-nil) to p with key and decodes the response into out (if non-nil).
+func (c *Client) do(ctx context.Context, method, p, key string, q url.Values, in, out any) error {
 	if len(q) > 0 {
 		p += "?" + q.Encode()
 	}
@@ -218,7 +229,7 @@ func (c *Client) rest(ctx context.Context, method, path string, q url.Values, in
 			return err
 		}
 	}
-	resp, err := c.send(ctx, method, p, c.apiKey, body, nil)
+	resp, err := c.send(ctx, method, p, key, body, nil)
 	if err != nil {
 		return err
 	}
